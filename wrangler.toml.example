@@ -1,0 +1,28 @@
+# Example Wrangler configuration for manual deployments.
+# Copy to wrangler.toml, fill in database_id and vars, then:
+#   npx wrangler d1 execute <db> --remote --file deploy/schema.sql
+#   npx wrangler deploy
+#   npx wrangler secret put TELEGRAM_BOT_TOKEN   (and the other secrets)
+#
+# The one-command installer (scripts/install.sh) does all of this for you.
+
+name = "telegram-codespace"
+main = "worker.js"
+compatibility_date = "2024-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "telegram-codespace"
+database_id = "REPLACE_WITH_YOUR_D1_ID"
+
+[vars]
+ADMIN_CHAT_ID = "123456789"
+ALLOWED_CHAT_ID = "123456789"
+GITHUB_REPO = "your-name/your-repo"
+GITHUB_OWNER = "your-name"
+CODESPACE_NAME = "your-codespace-name"
+WORKER_NAME = "telegram-codespace"
+WORKER_URL = "https://telegram-codespace.your-subdomain.workers.dev"
+CF_ACCOUNT_ID = "your-cloudflare-account-id"
+TELEGRAM_DRY_RUN = "0"
+# C2_WORKSPACE = "/workspaces/your-repo"

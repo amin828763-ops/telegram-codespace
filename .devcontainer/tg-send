@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# =============================================================================
+# tg-send — put a real file into the operator's Telegram chat
+#
+#   tg-send <path> [caption]
+#
+# WHY THIS EXISTS: the AI agent runs inside a Codespace and has no way to hand
+# the operator a file. A code block in a chat message is not a file: it cannot be
+# saved, executed, or opened. This command posts the actual bytes through the
+# Worker's bridge-authenticated /upload route, which forwards them to Telegram
+# with sendDocument and keeps only the returned file_id.
+#
+# A DIRECTORY is archived first (excluding .git, node_modules, __pycache__,
+# .venv), because sending a bare directory is impossible and tarring the whole
+# workspace including node_modules would never fit Telegram's 50 MB bot limit.
+#
+# Installed by .devcontainer/start-services.sh as /usr/local/bin/tg-send, so a
+# Codespace rebuild keeps it. Credentials come from the environment the daemon
+# already holds; nothing is hardcoded here.
+# =============================================================================
+set -uo pipefail
+
+PATH_ARG="${1:-}"
+CAPTION="${2:-}"
+
+if [ -z "$PATH_ARG" ]; then
+  echo "usage: tg-send <path> [caption]" >&2
+  exit 2
+fi
+if [ ! -e "$PATH_ARG" ]; then
+  echo "tg-send: no such file or directory: $PATH_ARG" >&2
+  exit 1
+fi
+
+# Resolve the workspace: explicit env, then the first /workspaces/* that holds a
+# bridge secret (i.e. the workspace the daemon is running in).
+WORKSPACE="${C2_WORKSPACE:-}"
+if [ -z "$WORKSPACE" ]; then
+  for d in /workspaces/*/; do
+    if [ -r "${d}.bridge_secret" ]; then WORKSPACE="${d%/}"; break; fi
+  done
+fi
+
+WORKER_URL="${WORKER_URL:-}"
+if [ -z "$WORKER_URL" ] && [ -n "$WORKSPACE" ] && [ -r "$WORKSPACE/.worker_url" ]; then
+  WORKER_URL="$(cat "$WORKSPACE/.worker_url")"
+fi
+if [ -z "$WORKER_URL" ]; then
+  echo "tg-send: WORKER_URL is not set and .worker_url is unreadable" >&2
+  exit 3
+fi
+
+SECRET="${BRIDGE_SECRET:-}"
+if [ -z "$SECRET" ] && [ -n "$WORKSPACE" ] && [ -r "$WORKSPACE/.bridge_secret" ]; then
+  SECRET="$(cat "$WORKSPACE/.bridge_secret")"
+fi
+if [ -z "$SECRET" ]; then
+  echo "tg-send: BRIDGE_SECRET is not set and .bridge_secret is unreadable" >&2
+  exit 3
+fi
+
+# Directory -> tar.gz, with the same excludes the daemon uses.
+TMPDIR_ARCH=""
+if [ -d "$PATH_ARG" ]; then
+  BASE="$(basename "$(cd "$PATH_ARG" && pwd)")"
+  TMPDIR_ARCH="$(mktemp -d)/${BASE}.tar.gz"
+  tar --exclude=.git --exclude=node_modules --exclude=__pycache__ \
+      --exclude=.venv --exclude=dist --exclude=build \
+      -czf "$TMPDIR_ARCH" -C "$(dirname "$(cd "$PATH_ARG" && pwd)")" "$BASE" 2>/dev/null
+  if [ ! -s "$TMPDIR_ARCH" ]; then
+    echo "tg-send: could not archive $PATH_ARG" >&2
+    exit 1
+  fi
+  SEND_PATH="$TMPDIR_ARCH"
+  [ -z "$CAPTION" ] && CAPTION="📦 $BASE (archived)"
+else
+  SEND_PATH="$PATH_ARG"
+fi
+
+SIZE=$(stat -c %s "$SEND_PATH")
+if [ "$SIZE" -gt 52428800 ]; then
+  echo "tg-send: $SIZE bytes exceeds Telegram's 50 MB bot upload limit" >&2
+  exit 4
+fi
+
+NAME="$(basename "$SEND_PATH")"
+SHA="$(sha256sum "$SEND_PATH" | cut -c1-16)"
+
+RESP="$(curl -sS -m 180 -X POST "$WORKER_URL/upload" \
+  -H "Authorization: Bearer $SECRET" \
+  -H "Content-Type: application/octet-stream" \
+  -H "User-Agent: tg-send/8.0" \
+  -H "X-File-Name: $NAME" \
+  -H "X-Caption: $CAPTION" \
+  -H "X-File-Path: $(cd "$(dirname "$PATH_ARG")" && pwd)/$(basename "$PATH_ARG")" \
+  -H "X-Sha256: $SHA" \
+  --data-binary "@$SEND_PATH" 2>&1)"
+
+[ -n "$TMPDIR_ARCH" ] && rm -rf "$(dirname "$TMPDIR_ARCH")" 2>/dev/null
+
+echo "$RESP"
+case "$RESP" in
+  *'"ok":true'*) exit 0 ;;
+  *) exit 5 ;;
+esac

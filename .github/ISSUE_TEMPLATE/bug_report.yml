@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in the bridge or installer does not work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste bot tokens, bridge secrets, PATs or chat ids. Redact
+        anything sensitive. For security issues use SECURITY.md instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command, the observed result and the expected result.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Redacted output from /tmp/bridge/guardian.out or the Worker.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Output of `git rev-parse --short HEAD`.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed secrets and personal identifiers from this report.
+          required: true
+        - label: I ran `bash scripts/check.sh`.

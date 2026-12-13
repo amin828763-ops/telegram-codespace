@@ -1,0 +1,114 @@
+{
+  "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
+  "name": "Telegram Codespace",
+
+  // ===========================================================================
+  // BUILD
+  // The shim, the nofile limits, the PATH entry and the healthcheck are all
+  // baked in here, so an interrupted postCreate can no longer leave the box
+  // with a no-op systemctl stub.
+  // ===========================================================================
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+
+  // ===========================================================================
+  // 1. PRIVILEGES — everything the Telegram bot executes runs as root (uid=0).
+  // ===========================================================================
+  "privileged": true,
+  "remoteUser": "root",
+
+  // ===========================================================================
+  // 2. RUN ARGS — shm, ulimits, capabilities.
+  // ===========================================================================
+  "runArgs": [
+    "--shm-size=4g",
+    "--ulimit", "nofile=65535:65535",
+    "--ulimit", "nproc=65535:65535",
+    "--cap-add=NET_ADMIN",
+    "--cap-add=SYS_ADMIN",
+    "--cap-add=SYS_PTRACE",
+    "--security-opt=seccomp=unconfined"
+  ],
+
+  // ===========================================================================
+  // 3. PERSISTENT STORAGE
+  // NOTE (honest documentation): /data and /var/lib/docker both resolve to the
+  // same 32 GB codespace loop filesystem. They are two named volumes but they
+  // share one capacity ceiling, so do not budget them as independent storage.
+  // ===========================================================================
+  "mounts": [
+    "source=codespace-vps-data,target=/data,type=volume",
+    "source=codespace-vps-docker,target=/var/lib/docker,type=volume"
+  ],
+
+  // ===========================================================================
+  // 4. FEATURES
+  // ===========================================================================
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "version": "latest",
+      "enableNonRootDocker": "true"
+    },
+    "ghcr.io/devcontainers/features/sshd:1": {
+      "version": "latest",
+      "port": "2222"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    }
+
+    // NOTE: ghcr.io/devcontainers/features/common-utils:2 was intentionally
+    // removed. During the Phase 3 build it ran `apt-get upgrade` inside the
+    // feature install and failed with a 404 fetching nginx 1.24.0-2ubuntu7.20
+    // from security.ubuntu.com, which aborted container creation entirely
+    // (error 1302 UnifiedContainersErrorFatalCreatingContainer). The packages
+    // it provided that we actually use — zsh, git, fzf — are installed in the
+    // Dockerfile instead, with apt retries. This removes a whole-build failure
+    // mode for cosmetic shell sugar.
+  },
+
+  // ===========================================================================
+  // 5. HOST REQUIREMENTS
+  // basicLinux32gb is 2 cores / 8 GB / 32 GB and burns 2 core-hours per hour
+  // (60 h/month on the free 120 core-hour allowance). Do not raise these
+  // without raising the SKU, or provisioning will fail.
+  // ===========================================================================
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+
+  // ===========================================================================
+  // 6. PORTS
+  // ===========================================================================
+  "forwardPorts": [2222, 80, 443, 3000, 8080],
+  "portsAttributes": {
+    "2222": { "label": "SSH", "onAutoForward": "silent" },
+    "80":   { "label": "nginx", "onAutoForward": "silent" }
+  },
+
+  // ===========================================================================
+  // 7. LIFECYCLE
+  //   postCreate  — once: shim first, then guarded opencode, then hygiene
+  //   postStart   — every boot: services + honest assertions, then the C2
+  //                 daemon under guardian.py supervision, as root
+  // ===========================================================================
+  // NOTE on zero-touch secrets: do NOT try to pass BRIDGE_SECRET through
+  // remoteEnv. remoteEnv resolves ${localEnv:VAR} against the machine the
+  // devcontainer is created FROM (your laptop), never the Codespace repository
+  // secret, so it silently yields nothing. start-daemon.sh reads the secret
+  // from /workspaces/.codespaces/shared/.user-secrets.json instead.
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/start-services.sh && bash .devcontainer/start-daemon.sh",
+
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

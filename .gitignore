@@ -1,0 +1,36 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+.secrets/
+.secrets
+.bridge_secret
+.worker_url
+*.pem
+*.key
+
+# Guardian / daemon runtime state
+guardian.log
+last-known-good.py
+quarantine/
+*.pid
+/tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime artifacts
+uploads/
+generated/
+node_modules/
+dist/
+build/
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp

@@ -10,7 +10,7 @@ Environment:
     CF_ACCOUNT_ID, CF_API_TOKEN, D1_DATABASE_ID
 
 Usage:
-    python3 scripts/d1-exec.py deploy/schema.sql
+    python3 scripts/d1_apply.py deploy/schema.sql
 """
 import json
 import os

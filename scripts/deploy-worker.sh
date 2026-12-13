@@ -96,43 +96,75 @@ api() {
 
 BASE="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${WORKER_NAME}"
 
+upload_version() {
+  api -X POST \
+    -F "metadata=@${META};type=application/json" \
+    -F "worker.js=@worker.js;type=application/javascript+module" \
+    "${BASE}/versions"
+}
+
+version_id() {
+  python3 -c 'import sys,json; d=json.load(sys.stdin); print(((d.get("result") or {}).get("id") or ""))'
+}
+
 echo "==> uploading version for ${WORKER_NAME}…"
-RESP="$(api -X POST \
-  -F "metadata=@${META};type=application/json" \
-  -F "worker.js=@worker.js;type=application/javascript+module" \
-  "${BASE}/versions")"
+RESP="$(upload_version)"
+VERSION="$(printf '%s' "$RESP" | version_id)"
 
-VERSION="$(printf '%s' "$RESP" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(((d.get("result") or {}).get("id") or ""))')"
 if [ -z "$VERSION" ]; then
-  echo "deploy-worker: upload failed" >&2
-  printf '%s\n' "$RESP" | head -c 1200 >&2
-  echo >&2
-  exit 3
+  # The Versions API needs the script to exist. A brand-new Worker is bootstrapped
+  # with the legacy upload endpoint; the version upload then runs again.
+  echo "==> no existing script; creating ${WORKER_NAME} with the legacy upload API…"
+  CREATE="$(api -X PUT \
+    -F "metadata=@${META};type=application/json" \
+    -F "worker.js=@worker.js;type=application/javascript+module" \
+    "${BASE}")"
+  if ! printf '%s' "$CREATE" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else 1)'; then
+    echo "deploy-worker: upload failed" >&2
+    printf '%s\n' "$RESP" | head -c 1200 >&2
+    printf '\n' >&2
+    printf '%s\n' "$CREATE" | head -c 1200 >&2
+    echo >&2
+    exit 3
+  fi
+  RESP="$(upload_version)"
+  VERSION="$(printf '%s' "$RESP" | version_id)"
+  [ -n "$VERSION" ] || echo "    warning: version promotion unavailable after bootstrap" >&2
 fi
-echo "    version ${VERSION}"
 
-echo "==> promoting version to 100%…"
-DEPLOY="$(api -X POST -H 'content-type: application/json' \
-  "${BASE}/deployments" \
-  -d "{\"strategy\":\"percentage\",\"versions\":[{\"version_id\":\"${VERSION}\",\"percentage\":100}]}")"
-printf '%s' "$DEPLOY" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else 1)' \
-  || { echo "deploy-worker: deployment rejected" >&2; printf '%s\n' "$DEPLOY" | head -c 1200 >&2; exit 4; }
+if [ -n "$VERSION" ]; then
+  echo "    version ${VERSION}"
 
-echo "==> re-asserting the 5-minute cron…"
-api -X PUT -H 'content-type: application/json' "${BASE}/schedules" \
-  -d '[{"cron":"*/5 * * * *"}]' \
-  | python3 -c 'import sys,json; d=json.load(sys.stdin); print("    cron_ok:", bool(d.get("success")))'
+  echo "==> promoting version to 100%…"
+  DEPLOY="$(api -X POST -H 'content-type: application/json' \
+    "${BASE}/deployments" \
+    -d "{\"strategy\":\"percentage\",\"versions\":[{\"version_id\":\"${VERSION}\",\"percentage\":100}]}")"
+  printf '%s' "$DEPLOY" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else 1)' \
+    || { echo "deploy-worker: deployment rejected" >&2; printf '%s\n' "$DEPLOY" | head -c 1200 >&2; exit 4; }
 
-echo "==> verifying live version…"
-LIVE=""
-for _ in 1 2 3 4 5 6 7 8; do
-  LIVE="$(api "${BASE}/deployments" | python3 -c 'import sys,json; d=json.load(sys.stdin); r=(((d.get("result") or {}).get("deployments") or [{}])[0].get("versions") or [{}])[0]; print(r.get("version_id") or "")')"
-  [ "$LIVE" = "$VERSION" ] && break
-  sleep 2
-done
-if [ "$LIVE" != "$VERSION" ]; then
-  echo "deploy-worker: live deployment is '${LIVE}', expected '${VERSION}'" >&2
-  exit 5
+  echo "==> re-asserting the 5-minute cron…"
+  api -X PUT -H 'content-type: application/json' "${BASE}/schedules" \
+    -d '[{"cron":"*/5 * * * *"}]' \
+    | python3 -c 'import sys,json; d=json.load(sys.stdin); print("    cron_ok:", bool(d.get("success")))'
+
+  echo "==> verifying live version…"
+  LIVE=""
+  for _ in 1 2 3 4 5 6 7 8; do
+    LIVE="$(api "${BASE}/deployments" | python3 -c 'import sys,json; d=json.load(sys.stdin); r=(((d.get("result") or {}).get("deployments") or [{}])[0].get("versions") or [{}])[0]; print(r.get("version_id") or "")')"
+    [ "$LIVE" = "$VERSION" ] && break
+    sleep 2
+  done
+  if [ "$LIVE" != "$VERSION" ]; then
+    echo "deploy-worker: live deployment is '${LIVE}', expected '${VERSION}'" >&2
+    exit 5
+  fi
+  echo
+  echo "deployed ${WORKER_NAME} @ ${WORKER_URL} (version ${VERSION})"
+else
+  echo "==> re-asserting the 5-minute cron…"
+  api -X PUT -H 'content-type: application/json' "${BASE}/schedules" \
+    -d '[{"cron":"*/5 * * * *"}]' \
+    | python3 -c 'import sys,json; d=json.load(sys.stdin); print("    cron_ok:", bool(d.get("success")))'
+  echo
+  echo "deployed ${WORKER_NAME} @ ${WORKER_URL} (legacy bootstrap; re-run to promote a version)"
 fi
-echo
-echo "deployed ${WORKER_NAME} @ ${WORKER_URL} (version ${VERSION})"

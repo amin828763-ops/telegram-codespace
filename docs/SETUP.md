@@ -2,6 +2,8 @@
 
 Two paths are supported: the one-command installer and a manual walkthrough.
 
+> Persian walkthrough from zero: [SETUP.fa.md](SETUP.fa.md).
+
 ## Prerequisites
 
 - GitHub account with Codespaces (2-core machine, 8 GB RAM, 32 GB disk).

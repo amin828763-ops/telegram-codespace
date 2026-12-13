@@ -200,6 +200,7 @@ docs/                 Setup, architecture, operations, security, troubleshooting
 ## Documentation
 
 - [docs/SETUP.md](docs/SETUP.md) — step-by-step setup, manual path, secrets.
+- [docs/SETUP.fa.md](docs/SETUP.fa.md) — راهنمای گام‌به‌گام فارسی برای شروع از صفر.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, data flow, failure model.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — daily use, updates, recovery, quotas.
 - [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md) — threat model and hardening.
